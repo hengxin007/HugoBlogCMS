@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AppWindow, Eye, Link2, LoaderCircle, RefreshCw } from 'lucide-vue-next'
+import { AppWindow, Eye, Link2, LoaderCircle, RefreshCw, Unlink2 } from 'lucide-vue-next'
 import { ContextMenuContent, ContextMenuItem, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
 import Button from './components/ui/Button.vue'
 
@@ -79,8 +79,11 @@ defineExpose({ syncTo })
     <span><span class="preview-dot" aria-hidden="true" /> Hugo 原主题预览</span>
     <div class="preview-controls">
       <LoaderCircle v-if="loading" class="spinner" :size="14" />
-      <Button variant="ghost" class="button-sm" :aria-pressed="syncScroll" title="滚动编辑器时自动带动预览" @click="emit('toggleSyncScroll')">
-        <Link2 :size="13" /> 滚动同步
+      <Button variant="ghost" class="button-icon button-sm" :aria-pressed="syncScroll"
+        :title="syncScroll ? '滚动同步：已开启（点击关闭）' : '滚动同步：已关闭（点击开启）'"
+        :aria-label="syncScroll ? '关闭滚动同步' : '开启滚动同步'"
+        @click="emit('toggleSyncScroll')">
+        <Link2 v-if="syncScroll" :size="14" /><Unlink2 v-else :size="14" />
       </Button>
       <Button variant="ghost" class="button-icon button-sm" title="刷新页面" aria-label="刷新页面" :disabled="busy" @click="emit('refresh')"><RefreshCw :size="14" /></Button>
       <Button variant="ghost" class="button-icon button-sm" title="用默认浏览器打开" aria-label="用默认浏览器打开" :disabled="busy || !currentPage" @click="emit('openBrowser', currentPage)"><AppWindow :size="14" /></Button>

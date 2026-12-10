@@ -1129,7 +1129,6 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', handleGlobalKeydow
                       <span class="doc-path">{{ active.path }}</span>
                       <span v-if="text(fields.password).trim()" class="doc-pill doc-pill-lock"><Lock :size="11" /> 已启用密码</span>
                       <span v-if="fields.draft === true" class="doc-pill doc-pill-draft">草稿</span>
-                      <button type="button" class="doc-meta-link" @click="metaOpen = true">编辑标签 / 封面 / 密码 →</button>
                     </div>
                   </div>
                   <ContextMenuRoot>
