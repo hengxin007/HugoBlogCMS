@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { copyArticle, defaultSlug, newArticle, parseArticle, readFields, releaseMarkdown, serializeArticle, updateField } from './article.ts'
+import { copyArticle, defaultSlug, extractOutline, newArticle, parseArticle, readFields, releaseMarkdown, removeField, serializeArticle, updateField } from './article.ts'
 import { formatMarkdown } from './markdown.ts'
 
 test('preserves existing shortcode, custom metadata and slug when editing a title', () => {
@@ -57,4 +57,38 @@ test('formats selected content and leaves the next unselected line alone', () =>
   assert.deepEqual(formatMarkdown('一二三', 1, 2, 'bold'), { from: 1, to: 2, insert: '**二**', selectFrom: 3, selectTo: 4 })
   assert.equal(formatMarkdown('第一项\n第二项\n正文', 0, 8, 'ordered').insert, '1. 第一项\n2. 第二项')
   assert.equal(formatMarkdown('', 0, 0, 'table').insert, '| 列名 | 列名 |\n| --- | --- |\n| 内容 | 内容 |\n')
+})
+
+test('removes optional password fields cleanly without affecting neighbors', () => {
+  const raw = '---\ntitle: 私密笔记\nslug: secret\npassword: "1234"\npassword_hint: "问作者"\ndraft: false\n---\n正文\n'
+  let article = parseArticle(raw)
+  article = removeField(article, 'password')
+  article = removeField(article, 'password_hint')
+  const fields = readFields(article.header)
+  assert.equal(fields.password, undefined)
+  assert.equal(fields.password_hint, undefined)
+  assert.equal(fields.title, '私密笔记')
+  assert.equal(fields.slug, 'secret')
+  assert.equal(fields.draft, false)
+})
+
+test('extracts Markdown outline while ignoring headings inside fenced code blocks', () => {
+  const body = [
+    '## 一、准备',
+    '正文',
+    '```bash',
+    '# 这是 shell 注释，不是标题',
+    '## 也不是标题',
+    '```',
+    '### 1. 子步骤',
+    '~~~python',
+    '# python 注释',
+    '~~~',
+    '## 二、完成 ##',
+  ].join('\n')
+  assert.deepEqual(extractOutline(body), [
+    { line: 1, level: 2, text: '一、准备' },
+    { line: 7, level: 3, text: '1. 子步骤' },
+    { line: 11, level: 2, text: '二、完成' },
+  ])
 })

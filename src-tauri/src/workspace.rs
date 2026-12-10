@@ -55,6 +55,16 @@ pub struct Picture {
     hosted: bool,
 }
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArticleImage {
+    name: String,
+    relative_path: String,
+    size: u64,
+    used: bool,
+    source: String,
+    draft_image_id: Option<String>,
+}
+#[derive(Debug, Serialize)]
 pub struct Article {
     path: String,
     markdown: String,
@@ -112,6 +122,10 @@ impl Drop for Preview {
         let _ = self.child.wait();
     }
 }
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
@@ -126,6 +140,9 @@ pub struct Preferences {
     theme: Theme,
     accent_color: String,
     custom_base: ThemeBase,
+    show_line_numbers: bool,
+    #[serde(default = "default_true")]
+    optimize_images: bool,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -156,11 +173,13 @@ impl Default for Preferences {
             hugo_path: String::new(),
             preview_port: None,
             hosted_images: None,
-            editor_font_size: 13,
+            editor_font_size: 15,
             interface_font_size: 14,
             theme: Theme::System,
-            accent_color: "#a5235e".into(),
+            accent_color: "#2563eb".into(),
             custom_base: ThemeBase::System,
+            show_line_numbers: false,
+            optimize_images: true,
         }
     }
 }
@@ -306,19 +325,86 @@ fn validate(draft: &Draft, posts: &str) -> Reply<()> {
     for image in &draft.images {
         if !uuid(&image.id)
             || !ids.insert(&image.id)
-            || image.path != picture_path(draft, &image.id)
+            || !["png", "webp", "gif"]
+                .iter()
+                .any(|ext| image.path == picture_path_with_ext(draft, &image.id, ext))
         {
             return Err("草稿图片路径无效。".into());
         }
     }
     Ok(())
 }
-fn picture_path(draft: &Draft, id: &str) -> String {
-    if draft.path.ends_with("/index.md") {
-        format!("images/{id}.png")
-    } else {
-        format!("/cms-images/{}/{id}.png", draft.id)
+fn picture_extension(path: &str) -> &str {
+    match Path::new(path).extension().and_then(|ext| ext.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("webp") => "webp",
+        Some(ext) if ext.eq_ignore_ascii_case("gif") => "gif",
+        _ => "png",
     }
+}
+fn picture_path_with_ext(draft: &Draft, id: &str, ext: &str) -> String {
+    if draft.path.ends_with("/index.md") {
+        format!("images/{id}.{ext}")
+    } else {
+        format!("/cms-images/{}/{id}.{ext}", draft.id)
+    }
+}
+#[cfg(test)]
+fn picture_path(draft: &Draft, id: &str) -> String {
+    picture_path_with_ext(draft, id, "png")
+}
+fn validate_dimensions(width: u32, height: u32) -> Reply<()> {
+    if width == 0
+        || height == 0
+        || width > 8192
+        || height > 8192
+        || u64::from(width) * u64::from(height) > 24_000_000
+    {
+        return Err("图片尺寸超出支持范围。".into());
+    }
+    Ok(())
+}
+fn inspect_webp(bytes: &[u8]) -> Reply<()> {
+    if bytes.len() < 30 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return Err("WebP 图片格式无效。".into());
+    }
+    let (width, height) = match &bytes[12..16] {
+        b"VP8X" => {
+            let w = 1
+                + (u32::from(bytes[24])
+                    | (u32::from(bytes[25]) << 8)
+                    | (u32::from(bytes[26]) << 16));
+            let h = 1
+                + (u32::from(bytes[27])
+                    | (u32::from(bytes[28]) << 8)
+                    | (u32::from(bytes[29]) << 16));
+            (w, h)
+        }
+        b"VP8L" => {
+            if bytes[20] != 0x2f {
+                return Err("WebP 图片格式无效。".into());
+            }
+            let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+            ((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1)
+        }
+        b"VP8 " => {
+            if bytes[23] != 0x9d || bytes[24] != 0x01 || bytes[25] != 0x2a {
+                return Err("WebP 图片格式无效。".into());
+            }
+            let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3fff);
+            let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3fff);
+            (w, h)
+        }
+        _ => return Err("不支持的 WebP 编码格式。".into()),
+    };
+    validate_dimensions(width, height)
+}
+fn inspect_gif(bytes: &[u8]) -> Reply<()> {
+    if bytes.len() < 10 || (&bytes[0..6] != b"GIF87a" && &bytes[0..6] != b"GIF89a") {
+        return Err("GIF 图片格式无效。".into());
+    }
+    let width = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+    let height = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+    validate_dimensions(width, height)
 }
 fn local_asset(draft: &Draft, picture: &Picture) -> String {
     if picture.path.starts_with('/') {
@@ -336,13 +422,31 @@ fn local_asset(draft: &Draft, picture: &Picture) -> String {
     }
 }
 fn hosted_asset(draft: &Draft, picture: &Picture) -> String {
-    format!("hugo-cms/{}/{}.png", draft.id, picture.id)
+    format!(
+        "hugo-cms/{}/{}.{}",
+        draft.id,
+        picture.id,
+        picture_extension(&picture.path)
+    )
 }
 fn hosted_url(revision: &str, draft: &Draft, picture: &Picture) -> String {
     format!(
         "https://cdn.jsdelivr.net/gh/hengxin007/picx-images-hosting@{revision}/{}",
         hosted_asset(draft, picture)
     )
+}
+fn is_image_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "svg" | "bmp"
+            )
+        })
+}
+fn image_referenced(markdown: &str, relative_path: &str, file_name: &str) -> bool {
+    markdown.contains(relative_path) || (!file_name.is_empty() && markdown.contains(file_name))
 }
 fn active_images(draft: &Draft) -> impl Iterator<Item = &Picture> {
     draft
@@ -650,7 +754,7 @@ impl Workspace {
     fn draft_image(&self, draft: &Draft, image: &Picture) -> PathBuf {
         self.draft_dir(draft)
             .join("images")
-            .join(format!("{}.png", image.id))
+            .join(format!("{}.{}", image.id, picture_extension(&image.path)))
     }
     pub fn save(&self, draft: &Draft) -> Reply<()> {
         validate(draft, self.posts_dir())?;
@@ -678,36 +782,153 @@ impl Workspace {
         let mut bytes = io::Cursor::new(Vec::new());
         rgba.write_to(&mut bytes, image::ImageFormat::Png)
             .map_err(error)?;
-        self.store_picture(draft, hosted, &bytes.into_inner())
+        self.store_picture(draft, hosted, &bytes.into_inner(), "png")
     }
-    pub fn import_picture(&self, draft: &Draft, hosted: bool, png: Vec<u8>) -> Reply<Picture> {
+    pub fn import_picture(&self, draft: &Draft, hosted: bool, bytes: Vec<u8>) -> Reply<Picture> {
         validate(draft, self.posts_dir())?;
-        if png.len() > 24 * 1024 * 1024 {
+        if bytes.len() > 24 * 1024 * 1024 {
             return Err("图片超过 24 MB。".into());
         }
-        let mut decoder =
-            image::ImageReader::with_format(io::Cursor::new(&png), image::ImageFormat::Png);
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(8192);
-        limits.max_image_height = Some(8192);
-        limits.max_alloc = Some(100 * 1024 * 1024);
-        decoder.limits(limits);
-        decoder.decode().map_err(|_| "图片格式无效或尺寸过大。")?;
-        self.store_picture(draft, hosted, &png)
+        let ext = if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            inspect_webp(&bytes)?;
+            "webp"
+        } else if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+            inspect_gif(&bytes)?;
+            "gif"
+        } else {
+            let mut decoder =
+                image::ImageReader::with_format(io::Cursor::new(&bytes), image::ImageFormat::Png);
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(8192);
+            limits.max_image_height = Some(8192);
+            limits.max_alloc = Some(100 * 1024 * 1024);
+            decoder.limits(limits);
+            decoder
+                .decode()
+                .map_err(|_| "仅支持 PNG、WebP 或 GIF 图片格式，或图片尺寸过大。")?;
+            "png"
+        };
+        self.store_picture(draft, hosted, &bytes, ext)
     }
-    fn store_picture(&self, draft: &Draft, hosted: bool, png: &[u8]) -> Reply<Picture> {
+    fn store_picture(
+        &self,
+        draft: &Draft,
+        hosted: bool,
+        bytes: &[u8],
+        ext: &str,
+    ) -> Reply<Picture> {
         let hosted = hosted && self.site.as_ref().is_none_or(|site| site.hosted_images);
         if draft.images.len() >= 250 {
             return Err("每篇草稿最多保存 250 张图片。".into());
         }
         let id = Uuid::new_v4().to_string();
         let picture = Picture {
-            path: picture_path(draft, &id),
+            path: picture_path_with_ext(draft, &id, ext),
             id,
             hosted,
         };
-        atomic_write(&self.draft_image(draft, &picture), png)?;
+        atomic_write(&self.draft_image(draft, &picture), bytes)?;
         Ok(picture)
+    }
+    pub fn list_article_images(&self, draft: &Draft) -> Reply<Vec<ArticleImage>> {
+        validate(draft, self.posts_dir())?;
+        let mut items = Vec::new();
+        let mut seen = HashSet::new();
+        for picture in &draft.images {
+            let file = self.draft_image(draft, picture);
+            let Ok(meta) = fs::metadata(&file) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let name = Path::new(&picture.path)
+                .file_name()
+                .and_then(|part| part.to_str())
+                .unwrap_or(&picture.path)
+                .to_owned();
+            let used = image_referenced(&draft.markdown, &picture.path, &name);
+            seen.insert(picture.path.clone());
+            items.push(ArticleImage {
+                name,
+                relative_path: picture.path.clone(),
+                size: meta.len(),
+                used,
+                source: "draft".into(),
+                draft_image_id: Some(picture.id.clone()),
+            });
+        }
+        if let Some(original) = draft
+            .original_path
+            .as_deref()
+            .filter(|path| path.ends_with("/index.md"))
+        {
+            if let Ok(article_file) = article_path(&self.source(), original, self.posts_dir()) {
+                if let Some(base) = article_file.parent().filter(|dir| dir.is_dir()) {
+                    for entry in WalkDir::new(base).follow_links(false) {
+                        let Ok(entry) = entry else { continue };
+                        if !entry.file_type().is_file() || !is_image_file(entry.path()) {
+                            continue;
+                        }
+                        let Ok(rel) = entry.path().strip_prefix(base) else {
+                            continue;
+                        };
+                        let Ok(rel_text) = path_text(rel) else {
+                            continue;
+                        };
+                        let relative_path = rel_text.replace('\\', "/");
+                        if !seen.insert(relative_path.clone()) {
+                            continue;
+                        }
+                        let name = entry
+                            .file_name()
+                            .to_str()
+                            .unwrap_or(&relative_path)
+                            .to_owned();
+                        let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+                        let used = image_referenced(&draft.markdown, &relative_path, &name);
+                        items.push(ArticleImage {
+                            name,
+                            relative_path,
+                            size,
+                            used,
+                            source: "article".into(),
+                            draft_image_id: None,
+                        });
+                    }
+                }
+            }
+        }
+        items.sort_by(|a, b| a.used.cmp(&b.used).then_with(|| a.relative_path.cmp(&b.relative_path)));
+        Ok(items)
+    }
+    pub fn clean_orphan_images(&self, draft: &Draft, ids: Vec<String>) -> Reply<Draft> {
+        validate(draft, self.posts_dir())?;
+        let targets: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let mut updated = draft.clone();
+        let mut kept = Vec::with_capacity(draft.images.len());
+        for picture in &draft.images {
+            let name = Path::new(&picture.path)
+                .file_name()
+                .and_then(|part| part.to_str())
+                .unwrap_or("");
+            let is_orphan = !image_referenced(&draft.markdown, &picture.path, name);
+            if targets.contains(picture.id.as_str()) && is_orphan {
+                let file = self.draft_image(draft, picture);
+                match fs::remove_file(&file) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(error(err)),
+                }
+            } else {
+                kept.push(picture.clone());
+            }
+        }
+        updated.images = kept;
+        if self.storage.get::<Draft>(DRAFTS, &updated.id)?.is_some() {
+            self.save(&updated)?;
+        }
+        Ok(updated)
     }
     pub fn discard(&mut self, id: &str) -> Reply<()> {
         if !uuid(id) {
@@ -754,7 +975,8 @@ impl Workspace {
         copy.images.clear();
         for picture in active_images(original) {
             let mut new_image = picture.clone();
-            new_image.path = picture_path(&copy, &picture.id);
+            let ext = picture_extension(&picture.path);
+            new_image.path = picture_path_with_ext(&copy, &picture.id, ext);
             copy.markdown = copy.markdown.replace(&picture.path, &new_image.path);
             let data = fs::read(self.draft_image(original, picture)).map_err(error)?;
             atomic_write(&self.draft_image(&copy, &new_image), &data)?;
@@ -1911,5 +2133,52 @@ mod tests {
             "2"
         );
         assert!(hosted_url(&second, &draft, &picture).contains(&format!("@{first}/hugo-cms/")));
+    }
+
+    #[test]
+    fn imports_webp_and_cleans_only_selected_orphan_draft_images() {
+        let fixture = tempfile::tempdir().unwrap();
+        let ws = Workspace::new(fixture.path().join("cms"), PathBuf::new()).unwrap();
+        let mut draft = Draft {
+            id: Uuid::new_v4().to_string(),
+            path: "content/post/images-demo/index.md".into(),
+            original_path: None,
+            original_hash: None,
+            bundle_origin: None,
+            markdown: "---\ntitle: 测试\nslug: images-demo\n---\n".into(),
+            images: vec![],
+        };
+        // Minimal valid 1x1 lossless WebP (VP8L) header (30 bytes)
+        let mut webp = vec![0u8; 30];
+        webp[0..4].copy_from_slice(b"RIFF");
+        webp[4..8].copy_from_slice(&22u32.to_le_bytes());
+        webp[8..12].copy_from_slice(b"WEBP");
+        webp[12..16].copy_from_slice(b"VP8L");
+        webp[16..20].copy_from_slice(&10u32.to_le_bytes());
+        webp[20] = 0x2f;
+
+        let kept_pic = ws.import_picture(&draft, false, webp.clone()).unwrap();
+        assert!(kept_pic.path.ends_with(".webp"));
+        draft.images.push(kept_pic.clone());
+        draft.markdown.push_str(&format!("![已用]({})\n", kept_pic.path));
+
+        let orphan_pic = ws.import_picture(&draft, false, webp).unwrap();
+        draft.images.push(orphan_pic.clone());
+        ws.save(&draft).unwrap();
+
+        let listed = ws.list_article_images(&draft).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(!listed[0].used);
+        assert_eq!(listed[0].draft_image_id.as_deref(), Some(orphan_pic.id.as_str()));
+        assert!(listed[1].used);
+
+        // Attempt to clean both; only the truly unreferenced orphan should be removed.
+        let cleaned = ws
+            .clean_orphan_images(&draft, vec![kept_pic.id.clone(), orphan_pic.id.clone()])
+            .unwrap();
+        assert_eq!(cleaned.images.len(), 1);
+        assert_eq!(cleaned.images[0].id, kept_pic.id);
+        assert!(ws.draft_image(&cleaned, &kept_pic).is_file());
+        assert!(!ws.draft_image(&cleaned, &orphan_pic).exists());
     }
 }

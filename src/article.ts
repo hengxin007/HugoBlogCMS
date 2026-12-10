@@ -1,6 +1,7 @@
 import { isMap, isScalar, parseDocument, stringify } from 'yaml'
 
 export type Article = { header: string; body: string; bom: string }
+export type OutlineItem = { line: number; level: number; text: string }
 
 export function parseArticle(source: string): Article {
   const normalized = source.replace(/\r\n?/g, '\n')
@@ -36,7 +37,46 @@ export function updateField(article: Article, field: string, value: unknown): Ar
     const newline = previous.endsWith('\n') && after && !after.startsWith('\n') ? '\n' : ''
     return { ...article, header: article.header.slice(0, separator) + ' ' + formatted + newline + after }
   }
-  return { ...article, header: article.header + field + ': ' + formatted + '\n' }
+  const prefix = article.header && !article.header.endsWith('\n') ? '\n' : ''
+  return { ...article, header: article.header + prefix + field + ': ' + formatted + '\n' }
+}
+
+export function removeField(article: Article, field: string): Article {
+  const doc = parseDocument(article.header)
+  if (doc.errors.length) throw new Error(doc.errors[0].message)
+  if (!isMap(doc.contents)) return article
+  const ranges = doc.contents.items.flatMap(({ key, value }) => {
+    if (!isScalar(key) || !key.range || String(key.value) !== field) return []
+    const end = (value as { range?: [number, number, number] } | null)?.range?.[2] ?? key.range[2]
+    const after = end > 0 && article.header[end - 1] === '\n' ? end : article.header.indexOf('\n', end) + 1 || article.header.length
+    return [{ from: article.header.lastIndexOf('\n', key.range[0] - 1) + 1, to: after }]
+  })
+  if (!ranges.length) return article
+  let header = article.header
+  for (const { from, to } of ranges.reverse()) header = header.slice(0, from) + header.slice(to)
+  return { ...article, header }
+}
+
+export function extractOutline(body: string): OutlineItem[] {
+  const items: OutlineItem[] = []
+  const lines = body.replace(/\r\n?/g, '\n').split('\n')
+  let fence: string | null = null
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0]
+      if (!fence) fence = marker
+      else if (fence === marker) fence = null
+      continue
+    }
+    if (fence) continue
+    const headingMatch = /^(#{1,4})\s+(.+?)\s*#*$/.exec(line)
+    if (headingMatch) {
+      items.push({ line: i + 1, level: headingMatch[1].length, text: headingMatch[2].trim() })
+    }
+  }
+  return items
 }
 
 export function copyArticle(source: string, slug: string, now = new Date()): string {

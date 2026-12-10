@@ -167,6 +167,21 @@ async fn import_image(
     task(app, move |ws| ws.import_picture(&draft, hosted, png)).await
 }
 #[tauri::command]
+async fn list_article_images(
+    app: AppHandle,
+    draft: Draft,
+) -> Reply<Vec<workspace::ArticleImage>> {
+    task(app, move |ws| ws.list_article_images(&draft)).await
+}
+#[tauri::command]
+async fn clean_orphan_images(
+    app: AppHandle,
+    draft: Draft,
+    ids: Vec<String>,
+) -> Reply<Draft> {
+    task(app, move |ws| ws.clean_orphan_images(&draft, ids)).await
+}
+#[tauri::command]
 async fn preview_article(app: AppHandle, draft: Draft) -> Reply<String> {
     task(app, move |ws| ws.preview(&draft)).await
 }
@@ -332,6 +347,8 @@ fn main() {
             read_external_markdown,
             insert_image,
             import_image,
+            list_article_images,
+            clean_orphan_images,
             discard_draft,
             duplicate_draft,
             copy_article_link,

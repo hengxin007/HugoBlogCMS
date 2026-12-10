@@ -1,11 +1,24 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AppWindow, Eye, LoaderCircle, RefreshCw } from 'lucide-vue-next'
+import { AppWindow, Eye, Link2, LoaderCircle, RefreshCw } from 'lucide-vue-next'
 import { ContextMenuContent, ContextMenuItem, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
 import Button from './components/ui/Button.vue'
 
-const props = defineProps<{ url: string; revision: number; loading: boolean; busy: boolean; error: string }>()
-const emit = defineEmits<{ refresh: []; openBrowser: [url: string] }>()
+const props = withDefaults(defineProps<{
+  url: string
+  revision: number
+  loading: boolean
+  busy: boolean
+  error: string
+  syncScroll?: boolean
+}>(), {
+  syncScroll: true,
+})
+const emit = defineEmits<{
+  refresh: []
+  openBrowser: [url: string]
+  toggleSyncScroll: []
+}>()
 const frame = ref<HTMLIFrameElement>()
 const content = ref<HTMLElement>()
 const frameSource = ref('')
@@ -16,6 +29,22 @@ watch(() => props.url, url => {
   currentPage.value = url
 }, { immediate: true })
 watch(() => props.revision, () => { frameSource.value = currentPage.value })
+
+function syncTo(payload: { ratio: number; headingText?: string }) {
+  const iframe = frame.value
+  if (!props.syncScroll || !iframe?.contentWindow || !props.url) return
+  try {
+    const targetOrigin = new URL(props.url).origin
+    iframe.contentWindow.postMessage({
+      channel: 'hugo-cms-preview',
+      type: 'scroll-sync',
+      ratio: payload.ratio,
+      headingText: payload.headingText ?? '',
+    }, targetOrigin)
+  } catch {
+    // Ignore transient frame origin errors during preview reloads.
+  }
+}
 
 function receiveFrameMessage(event: MessageEvent) {
   const iframe = frame.value
@@ -41,15 +70,20 @@ function receiveFrameMessage(event: MessageEvent) {
 }
 onMounted(() => window.addEventListener('message', receiveFrameMessage))
 onBeforeUnmount(() => window.removeEventListener('message', receiveFrameMessage))
+
+defineExpose({ syncTo })
 </script>
 
 <template>
   <div class="pane-bar">
-    <span><Eye :size="16" /> Hugo 预览</span>
+    <span><span class="preview-dot" aria-hidden="true" /> Hugo 原主题预览</span>
     <div class="preview-controls">
-      <LoaderCircle v-if="loading" class="spinner" :size="15" />
-      <Button variant="ghost" title="用默认浏览器打开" aria-label="用默认浏览器打开" :disabled="busy || !currentPage" @click="emit('openBrowser', currentPage)"><AppWindow :size="16" /></Button>
-      <Button variant="ghost" title="刷新页面" aria-label="刷新页面" :disabled="busy" @click="emit('refresh')"><RefreshCw :size="15" /></Button>
+      <LoaderCircle v-if="loading" class="spinner" :size="14" />
+      <Button variant="ghost" class="button-sm" :aria-pressed="syncScroll" title="滚动编辑器时自动带动预览" @click="emit('toggleSyncScroll')">
+        <Link2 :size="13" /> 滚动同步
+      </Button>
+      <Button variant="ghost" class="button-icon button-sm" title="刷新页面" aria-label="刷新页面" :disabled="busy" @click="emit('refresh')"><RefreshCw :size="14" /></Button>
+      <Button variant="ghost" class="button-icon button-sm" title="用默认浏览器打开" aria-label="用默认浏览器打开" :disabled="busy || !currentPage" @click="emit('openBrowser', currentPage)"><AppWindow :size="14" /></Button>
     </div>
   </div>
   <ContextMenuRoot>

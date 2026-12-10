@@ -43,7 +43,7 @@ const themes = [
   { value: 'system', label: '跟随系统', icon: Monitor }, { value: 'light', label: '浅色', icon: Sun },
   { value: 'dark', label: '深色', icon: Moon }, { value: 'custom', label: '自定义', icon: Palette },
 ] as const
-const presets = [defaultAccent, '#335fce', '#7253aa', '#b05238', '#aa3d78']
+const presets = [defaultAccent, '#0f766e', '#18181b', '#7c3aed', '#d97706']
 const donationAssets = import.meta.glob<string>('./assets/donation-*.png', { eager: true, import: 'default', query: '?url' })
 const donationSlots = [1, 2].map(index => ({ index, src: donationAssets['./assets/donation-' + index + '.png'] }))
 const versionLabel = computed(() => hugoInfo.value?.version.split(/\s+/)[1]?.split('+')[0])
@@ -152,6 +152,10 @@ async function openRepository() {
             <h3>网络与图片</h3>
             <label class="dialog-field" for="settings-proxy">HTTP 代理</label>
             <div class="settings-input-row"><input id="settings-proxy" v-model="form.proxy" type="text" placeholder="留空使用本机默认网络" /></div>
+            <label class="settings-toggle">
+              <span><strong>粘贴/导入图片自动转 WebP</strong><small>自动压缩并限制长边 ≤ 2560px，大幅减小博客体积（GIF 动图自动保留原格式）。</small></span>
+              <input v-model="form.optimizeImages" type="checkbox" role="switch" />
+            </label>
             <label v-if="hostedAvailable" class="settings-choice"><input v-model="form.hostedImages" type="checkbox" />发布时使用 GitHub 图床</label>
           </section>
           <section v-if="dataDirectory" class="settings-section">
@@ -165,7 +169,11 @@ async function openRepository() {
             <h3>Markdown 编辑器</h3>
             <label class="settings-size-label" for="settings-editor-size">正文编辑字号 <output>{{ form.editorFontSize }} px</output></label>
             <input id="settings-editor-size" v-model.number="form.editorFontSize" class="settings-range" type="range" min="10" max="30" />
-            <div class="settings-sample settings-code-sample" :style="{ fontSize: form.editorFontSize + 'px' }"><span>1</span> ## 今天写点什么？<br /><span>2</span> 从一个小标题开始。</div>
+            <div class="settings-sample settings-code-sample" :style="{ fontSize: form.editorFontSize + 'px' }"><span v-if="form.showLineNumbers">1</span> ## 今天写点什么？<br /><span v-if="form.showLineNumbers">2</span> 从一个小标题开始。</div>
+            <label class="settings-toggle" style="margin-top: 10px;">
+              <span><strong>显示行号栏</strong><small>默认关闭以保持现代写作的清爽视野。</small></span>
+              <input v-model="form.showLineNumbers" type="checkbox" role="switch" />
+            </label>
           </section>
         </TabsContent>
         <TabsContent class="settings-panel" value="appearance" data-settings-panel="appearance">
