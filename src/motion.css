@@ -48,7 +48,6 @@
     .dialog-overlay[data-state=closed] { animation: ui-fade-out var(--motion-fast) ease-in both; }
     .dialog-content[data-state=open] { animation: ui-dialog-in var(--motion-normal) var(--motion-out) both; }
     .dialog-content[data-state=closed] { animation: ui-dialog-out var(--motion-fast) ease-in both; }
-    .settings-panel-viewport { transition: height 320ms var(--motion-out); }
     .settings-dialog[data-state=open] { animation: ui-dialog-in 260ms var(--motion-out) both; }
     .settings-dialog[data-state=closed] { animation: ui-dialog-out 180ms ease-in both; }
     .menu-content { transform-origin: var(--reka-popper-transform-origin, center); }

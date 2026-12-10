@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, watchEffect } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { ArrowUpRight, Check, CircleAlert, FolderOpen, Github, Image, LoaderCircle, Monitor, Moon, Palette, ScanSearch, Settings, Sun } from 'lucide-vue-next'
@@ -10,23 +10,11 @@ import { defaultAccent, defaults, type HugoInfo, type Preferences, type ThemeMod
 
 const version = ref('')
 const dataDirectory = ref('')
+const bundledHugoPath = ref('')
 const props = defineProps<{ preferences: Preferences; hostedAvailable: boolean; previewPort: string }>()
 const emit = defineEmits<{ saved: [preferences: Preferences] }>()
 const open = defineModel<boolean>('open', { required: true })
 const tab = ref('general')
-const panelViewport = ref<HTMLElement>()
-const panelHeight = ref<number>()
-watchEffect(onCleanup => {
-  if (!open.value) { panelHeight.value = undefined; return }
-  const selector = '[data-settings-panel="' + tab.value + '"]'
-  const panel = panelViewport.value?.querySelector<HTMLElement>(selector)
-  if (!panel) return
-  const measure = () => { panelHeight.value = panel.offsetHeight }
-  measure()
-  const observer = new ResizeObserver(measure)
-  observer.observe(panel)
-  onCleanup(() => observer.disconnect())
-}, { flush: 'post' })
 const form = ref<Preferences>({ ...defaults })
 const portInput = ref('')
 const saving = ref(false)
@@ -47,12 +35,20 @@ const presets = [defaultAccent, '#0f766e', '#18181b', '#7c3aed', '#d97706']
 const donationAssets = import.meta.glob<string>('./assets/donation-*.png', { eager: true, import: 'default', query: '?url' })
 const donationSlots = [1, 2].map(index => ({ index, src: donationAssets['./assets/donation-' + index + '.png'] }))
 const versionLabel = computed(() => hugoInfo.value?.version.split(/\s+/)[1]?.split('+')[0])
+const isBundledHugo = (value: string) => {
+  const trimmed = value.trim()
+  return !trimmed || (!!bundledHugoPath.value && trimmed.toLocaleLowerCase() === bundledHugoPath.value.toLocaleLowerCase())
+}
 
 watch(open, value => {
   if (!value) return
   tab.value = 'general'
   form.value = { ...props.preferences, hostedImages: props.preferences.hostedImages ?? false }
   void invoke<string>('data_directory').then(path => { dataDirectory.value = path }).catch(() => { dataDirectory.value = '' })
+  void invoke<HugoInfo>('inspect_hugo', { path: '' }).then(info => {
+    bundledHugoPath.value = info.path
+    if (!form.value.hugoPath.trim()) form.value.hugoPath = info.path
+  }).catch(() => { bundledHugoPath.value = '' })
   portInput.value = props.preferences.previewPort?.toString() ?? ''
   error.value = ''
   hugoError.value = ''
@@ -95,7 +91,8 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
-    const next = await invoke<Preferences>('settings', { changes: { ...form.value, previewPort: port } })
+    const hugoPath = isBundledHugo(form.value.hugoPath) ? '' : form.value.hugoPath.trim()
+    const next = await invoke<Preferences>('settings', { changes: { ...form.value, hugoPath, previewPort: port } })
     emit('saved', next)
     open.value = false
   } catch (reason) { error.value = String(reason) }
@@ -119,7 +116,7 @@ async function openRepository() {
       <TabsList class="settings-tab-list" :style="{ '--tab-index': tabs.findIndex(item => item.value === tab) }" aria-label="设置分类">
         <TabsTrigger v-for="item in tabs" :key="item.value" :value="item.value" class="settings-tab">{{ item.label }}</TabsTrigger>
       </TabsList>
-      <div ref="panelViewport" class="settings-panel-viewport" :style="{ height: panelHeight === undefined ? undefined : panelHeight + 'px' }">
+      <div class="settings-panel-viewport">
         <TabsContent class="settings-panel" value="general" data-settings-panel="general">
           <section class="settings-section">
             <h3>Hugo 配置</h3>
@@ -131,7 +128,7 @@ async function openRepository() {
             <div class="settings-inline-actions">
               <Button variant="outline" :disabled="!!task || saving" @click="checkHugo()"><Check :size="15" /> 验证</Button>
               <Button variant="outline" :disabled="!!task || saving" @click="checkHugo(true)"><ScanSearch :size="15" /> 自动检测</Button>
-              <Button v-if="form.hugoPath" variant="ghost" :disabled="!!task || saving" @click="form.hugoPath = ''">使用内置 Hugo</Button>
+              <Button v-if="!isBundledHugo(form.hugoPath)" variant="ghost" :disabled="!!task || saving" @click="form.hugoPath = bundledHugoPath">使用内置 Hugo</Button>
               <LoaderCircle v-if="task" :size="16" class="spinner" aria-label="处理中" />
             </div>
             <p v-if="hugoError" class="settings-feedback danger" role="alert"><CircleAlert :size="16" />{{ hugoError }}</p>
@@ -152,11 +149,16 @@ async function openRepository() {
             <h3>网络与图片</h3>
             <label class="dialog-field" for="settings-proxy">HTTP 代理</label>
             <div class="settings-input-row"><input id="settings-proxy" v-model="form.proxy" type="text" placeholder="留空使用本机默认网络" /></div>
-            <label class="settings-toggle">
-              <span><strong>粘贴/导入图片自动转 WebP</strong><small>自动压缩并限制长边 ≤ 2560px，大幅减小博客体积（GIF 动图自动保留原格式）。</small></span>
-              <input v-model="form.optimizeImages" type="checkbox" role="switch" />
-            </label>
-            <label v-if="hostedAvailable" class="settings-choice"><input v-model="form.hostedImages" type="checkbox" />发布时使用 GitHub 图床</label>
+            <div class="settings-switch-group">
+              <div class="settings-toggle" @click="form.optimizeImages = !form.optimizeImages">
+                <span><strong>粘贴 / 导入图片自动转 WebP</strong><small>自动压缩并限制长边 ≤ 2560px，大幅减小博客体积（GIF 动图保留原格式）。</small></span>
+                <button type="button" class="cms-switch" role="switch" :aria-checked="form.optimizeImages" aria-label="粘贴或导入图片自动转 WebP" @click.stop="form.optimizeImages = !form.optimizeImages" />
+              </div>
+              <div v-if="hostedAvailable" class="settings-toggle" @click="form.hostedImages = !form.hostedImages">
+                <span><strong>发布时使用 GitHub 图床</strong><small>开启后本地图片发布时自动上传至已配置的图床仓库。</small></span>
+                <button type="button" class="cms-switch" role="switch" :aria-checked="!!form.hostedImages" aria-label="发布时使用 GitHub 图床" @click.stop="form.hostedImages = !form.hostedImages" />
+              </div>
+            </div>
           </section>
           <section v-if="dataDirectory" class="settings-section">
             <h3>数据与备份</h3>
@@ -170,10 +172,12 @@ async function openRepository() {
             <label class="settings-size-label" for="settings-editor-size">正文编辑字号 <output>{{ form.editorFontSize }} px</output></label>
             <input id="settings-editor-size" v-model.number="form.editorFontSize" class="settings-range" type="range" min="10" max="30" />
             <div class="settings-sample settings-code-sample" :style="{ fontSize: form.editorFontSize + 'px' }"><span v-if="form.showLineNumbers">1</span> ## 今天写点什么？<br /><span v-if="form.showLineNumbers">2</span> 从一个小标题开始。</div>
-            <label class="settings-toggle" style="margin-top: 10px;">
-              <span><strong>显示行号栏</strong><small>默认关闭以保持现代写作的清爽视野。</small></span>
-              <input v-model="form.showLineNumbers" type="checkbox" role="switch" />
-            </label>
+            <div class="settings-switch-group">
+              <div class="settings-toggle" @click="form.showLineNumbers = !form.showLineNumbers">
+                <span><strong>显示行号栏</strong><small>默认关闭以保持现代写作的清爽视野。</small></span>
+                <button type="button" class="cms-switch" role="switch" :aria-checked="form.showLineNumbers" aria-label="显示行号栏" @click.stop="form.showLineNumbers = !form.showLineNumbers" />
+              </div>
+            </div>
           </section>
         </TabsContent>
         <TabsContent class="settings-panel" value="appearance" data-settings-panel="appearance">
@@ -203,14 +207,16 @@ async function openRepository() {
           </section>
           <section class="settings-section">
             <h3>性能与动效</h3>
-            <label class="settings-toggle">
-              <span><strong>禁用 GPU 加速</strong><small>保存后重启博客 CMS 生效。</small></span>
-              <input v-model="form.disableGpu" type="checkbox" role="switch" />
-            </label>
-            <label class="settings-toggle">
-              <span><strong>禁用动画</strong><small>保存后立即生效。</small></span>
-              <input v-model="form.disableAnimations" type="checkbox" role="switch" />
-            </label>
+            <div class="settings-switch-group" style="margin-top: 0; border-top: 0; padding-top: 0;">
+              <div class="settings-toggle" @click="form.disableGpu = !form.disableGpu">
+                <span><strong>禁用 GPU 加速</strong><small>保存后重启博客 CMS 生效。</small></span>
+                <button type="button" class="cms-switch" role="switch" :aria-checked="form.disableGpu" aria-label="禁用 GPU 加速" @click.stop="form.disableGpu = !form.disableGpu" />
+              </div>
+              <div class="settings-toggle" @click="form.disableAnimations = !form.disableAnimations">
+                <span><strong>禁用动画</strong><small>保存后立即生效。</small></span>
+                <button type="button" class="cms-switch" role="switch" :aria-checked="form.disableAnimations" aria-label="禁用动画" @click.stop="form.disableAnimations = !form.disableAnimations" />
+              </div>
+            </div>
           </section>
         </TabsContent>
         <TabsContent class="settings-panel" value="about" data-settings-panel="about">
