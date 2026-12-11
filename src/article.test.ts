@@ -92,3 +92,16 @@ test('extracts Markdown outline while ignoring headings inside fenced code block
     { line: 11, level: 2, text: '二、完成' },
   ])
 })
+
+test('safely serializes multi-paragraph descriptions without breaking YAML front matter', () => {
+  const raw = '---\ntitle: 高清游戏人物透明立绘（PNG）下载网站整理\nslug: post-20261211025531925\ndate: 2026-12-11T02:55:31.925Z\ndescription: ""\ndraft: true\ncategories: []\ntags: []\n---\n\n正文内容\n'
+  const excerpt = '平时做二创、UI 演示、桌面美化或收集游戏美术素材时，最省心的就是去《明日方舟》的 PRTS.wiki 这种由玩家共建的 MediaWiki 资料站——直接收录了游戏解包级的高清透明底 PNG 立绘。\n\n这篇文章整理了一批与 PRTS 类似、适合直接获取高清透明立绘的游戏 Wiki 与素材库，附带热门二游的图库直达入口和无损原图下载技巧。'
+  const updated = updateField(parseArticle(raw), 'description', excerpt)
+  const serialized = serializeArticle(updated)
+  const reparsed = parseArticle(serialized)
+  const fields = readFields(reparsed.header)
+  assert.equal(fields.description, excerpt)
+  assert.equal(fields.draft, true)
+  assert.equal(fields.slug, 'post-20261211025531925')
+  assert.equal(reparsed.body, '\n正文内容\n')
+})

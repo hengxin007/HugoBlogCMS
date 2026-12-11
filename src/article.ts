@@ -25,8 +25,14 @@ export function readFields(header: string): Record<string, unknown> {
 export function updateField(article: Article, field: string, value: unknown): Article {
   const doc = parseDocument(article.header)
   if (doc.errors.length) throw new Error(doc.errors[0].message)
-  const formatted = stringify(value, { collectionStyle: 'flow', lineWidth: 0 }).trimEnd()
+  let formatted = typeof value === 'string' && /[\r\n]/.test(value)
+    ? JSON.stringify(value)
+    : stringify(value, { collectionStyle: 'flow', lineWidth: 0 }).trimEnd()
+  if (typeof value === 'string' && /[\r\n]/.test(formatted)) {
+    formatted = JSON.stringify(value)
+  }
   const pair = isMap(doc.contents) ? doc.contents.items.find(item => isScalar(item.key) && item.key.value === field) : undefined
+  let nextHeader: string
   if (pair && isScalar(pair.key) && pair.key.range) {
     const keyEnd = pair.key.range[1]
     const node = pair.value as { range?: [number, number, number] } | null
@@ -35,10 +41,13 @@ export function updateField(article: Article, field: string, value: unknown): Ar
     const previous = article.header.slice(separator, valueEnd)
     const after = article.header.slice(valueEnd)
     const newline = previous.endsWith('\n') && after && !after.startsWith('\n') ? '\n' : ''
-    return { ...article, header: article.header.slice(0, separator) + ' ' + formatted + newline + after }
+    nextHeader = article.header.slice(0, separator) + ' ' + formatted + newline + after
+  } else {
+    const prefix = article.header && !article.header.endsWith('\n') ? '\n' : ''
+    nextHeader = article.header + prefix + field + ': ' + formatted + '\n'
   }
-  const prefix = article.header && !article.header.endsWith('\n') ? '\n' : ''
-  return { ...article, header: article.header + prefix + field + ': ' + formatted + '\n' }
+  readFields(nextHeader)
+  return { ...article, header: nextHeader }
 }
 
 export function removeField(article: Article, field: string): Article {

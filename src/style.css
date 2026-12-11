@@ -112,6 +112,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 input:not([type=checkbox]), textarea { min-width: 0; color: var(--ink); }
 input::placeholder, textarea::placeholder { color: var(--muted-2); }
+input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: none; }
 
 /* Thin modern scrollbars */
 *::-webkit-scrollbar { width: 6px; height: 6px; }

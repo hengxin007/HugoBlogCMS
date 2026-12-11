@@ -790,8 +790,15 @@ function saveYaml() {
   try {
     const updated = parseArticle(yamlBuffer.value)
     const next = readFields(updated.header)
-    if (JSON.stringify(next.slug) !== JSON.stringify(fields.value.slug) || JSON.stringify(next.url) !== JSON.stringify(fields.value.url)) throw new Error('请保留 YAML 中的 slug 和 url。新文章可通过 Slug 表单调整地址。')
+    const wasEditable = active.value ? supportsEditing(active.value.markdown) : false
+    if (wasEditable && (JSON.stringify(next.slug) !== JSON.stringify(fields.value.slug) || JSON.stringify(next.url) !== JSON.stringify(fields.value.url))) {
+      throw new Error('请保留 YAML 中的 slug 和 url。新文章可通过 Slug 表单调整地址。')
+    }
     apply(serializeArticle(updated as Article))
+    if (!wasEditable && active.value) {
+      slugInput.value = text(next.slug) || active.value.path.split('/').at(-1)?.replace(/\.md$/, '') || ''
+      passwordPanelOpen.value = Boolean(text(next.password).trim())
+    }
     yamlOpen.value = false
   } catch (reason) { yamlError.value = String(reason) }
 }
@@ -1106,7 +1113,14 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', handleGlobalKeydow
           <div v-if="copiedLink" class="notice success"><Check :size="16" /><span>文章链接已复制</span><button class="dismiss" @click="copiedLink = false" aria-label="关闭通知">×</button></div>
           <div v-if="published" class="notice success"><Check :size="16" /><span>已推送 {{ published.commit.slice(0, 7) }} · {{ deploymentState || '等待 Cloudflare 部署' }}</span><Button variant="ghost" class="button-sm" :disabled="checkingDeployment" @click="refreshDeployment(published.commit, true)">刷新部署状态</Button><Button variant="ghost" class="button-sm" @click="openPage('cloudflare')">部署记录 <ArrowUpRight :size="13" /></Button><Button v-if="published.path" variant="ghost" class="button-sm" @click="openPage('article', published.path)">打开文章 <ArrowUpRight :size="13" /></Button><button class="dismiss" @click="published = undefined" aria-label="关闭通知">×</button></div>
         </div>
-        <article v-if="active && !supportsEditing(active.markdown)" class="read-only-article"><h2>查看文章原文</h2><p class="setup-note">这篇文章的元数据为非 YAML 格式或解析失败。原文件保持原样。</p><pre>{{ active.markdown }}</pre></article>
+        <article v-if="active && !supportsEditing(active.markdown)" class="read-only-article">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px;">
+            <h2 style="margin:0;">查看文章原文</h2>
+            <Button variant="outline" :disabled="!!busy" @click="openYaml"><Fingerprint :size="14" /> 编辑源文修复 YAML</Button>
+          </div>
+          <p class="setup-note">这篇文章的元数据为非 YAML 格式或解析失败。原文件保持原样，可点击右上角按钮直接修复 YAML 元数据。</p>
+          <pre>{{ active.markdown }}</pre>
+        </article>
         <template v-else-if="active">
           <SplitterGroup direction="horizontal" class="split" :class="{ 'single-pane': viewMode !== 'split' }">
             <Transition name="pane-reveal">
